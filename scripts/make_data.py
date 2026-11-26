@@ -166,6 +166,22 @@ def write_fixtures(rng, trips, day, out):
     (fx / "erasure_request.json").write_text(json.dumps({"rider_id": "rider_00042"}) + "\n")
 
 
+def make_passengers(rng: random.Random, n: int) -> list[dict]:
+    cities = ["Riyadh", "Jeddah", "Dammam", "Khobar"]
+    first_names = ["أحمد", "سارة", "محمد", "نورة", "خالد", "ريم", "عبدالله", "فاطمة"]
+    last_names = ["الغامدي", "القحطاني", "العتيبي", "الدوسري", "الزهراني", "الشهري"]
+    
+    rows = []
+    for i in range(1, n + 1):
+        rows.append({
+            "passenger_id": f"rider_{i:05d}",
+            "full_name": f"{rng.choice(first_names)} {rng.choice(last_names)}",
+            "passenger_rating": round(rng.uniform(3.5, 5.0), 2),
+            "city": rng.choice(cities),
+        })
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seed", type=int, default=42)
@@ -173,6 +189,7 @@ def main():
     ap.add_argument("--days", type=int, default=1)
     ap.add_argument("--trips", type=int, default=48200, help="trips per day")
     ap.add_argument("--drivers", type=int, default=1850)
+    ap.add_argument("--passengers", type=int, default=1000, help="number of passengers")
     ap.add_argument("--out", default=str(ROOT / "data"))
     ap.add_argument("--no-fixtures", action="store_true", help="skip parquet fixtures (no pandas/pyarrow needed)")
     a = ap.parse_args()
@@ -182,10 +199,17 @@ def main():
     rel = lambda p: p.relative_to(ROOT) if p.is_relative_to(ROOT) else p  # noqa: E731
     first = datetime.strptime(a.date, "%Y-%m-%d")
 
+    # 1. السائقين
     drivers = make_drivers(rng, a.drivers)
     write_csv(out / "raw" / "drivers.csv", drivers, ["driver_id", "vehicle_type", "driver_rating", "city"])
     print(f"wrote {rel(out / 'raw' / 'drivers.csv')}  {len(drivers):>9,} rows")
 
+    # 2. الركاب (Passengers)
+    passengers = make_passengers(rng, a.passengers)
+    write_csv(out / "raw" / "passengers.csv", passengers, ["passenger_id", "full_name", "passenger_rating", "city"])
+    print(f"wrote {rel(out / 'raw' / 'passengers.csv')}  {len(passengers):>9,} rows")
+
+    # 3. الرحلات
     all_trips, nxt = [], 1
     for d in range(a.days):
         day = first + timedelta(days=d)
@@ -201,6 +225,7 @@ def main():
         write_csv(p, rows, RAW_TRIP_COLUMNS)
         print(f"wrote {rel(p)}  {len(rows):>9,} rows")
 
+    # 4. الـ GPS
     pings = make_pings(rng, all_trips)
     gp = out / "raw" / "gps" / "sample.ndjson"
     gp.parent.mkdir(parents=True, exist_ok=True)
