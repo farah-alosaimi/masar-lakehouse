@@ -1,0 +1,8 @@
+python3 -m masar.pipeline
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/workspaces/masar-lakehouse/src/masar/pipeline.py", line 9, in <module>
+    from masar.delta.capstone_delta import ensure_constraints
+ModuleNotFoundError: No module named 'masar.delta.capstone_delta'
+make: *** [Makefile:62: pipeline] Error 1

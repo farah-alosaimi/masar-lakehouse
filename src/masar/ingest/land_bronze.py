@@ -59,8 +59,8 @@ def land_passengers(raw_path: str = "data/raw/passengers.csv") -> None:
 
 
 if __name__ == "__main__":
-    #land_trips("data/raw/trips_2026-*.csv")
-    #land_drivers("data/raw/drivers.csv")
-    #land_gps("data/raw/gps/*.ndjson")
-    land_passengers("data/raw/passengers.csv") 
+    land_trips("data/raw/trips_2026-*.csv")
+    land_drivers("data/raw/drivers.csv")
+    land_gps("data/raw/gps/*.ndjson")
+   # land_passengers("data/raw/passengers.csv") 
     print("landed")

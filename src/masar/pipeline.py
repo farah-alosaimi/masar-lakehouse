@@ -1,13 +1,19 @@
+"""Capstone step 6: the whole pipeline with `make pipeline`. Stops on the first failure."""
 import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-from masar.config import LAKEHOUSE, ROOT
+from masar.config import BRONZE, GOLD, LAKEHOUSE, ROOT, SILVER
+from masar.delta.capstone_delta import ensure_constraints
 from masar.quality.contract import INTEGRITY, load, validate
-from masar.transform.build_gold import (build_trip_features,
-                                        build_zone_hourly_demand,
-                                        optimize_and_vacuum)
+from masar.serve.bi_view import build_bi_safe_view
+from masar.spark import get_spark
+from masar.transform.build_gold import build_zone_hourly_demand
+
+_venv_dbt = Path(sys.executable).with_name("dbt")
+DBT = str(_venv_dbt) if _venv_dbt.exists() else "dbt"
 
 
 def _sh(*cmd, cwd=ROOT):
@@ -27,47 +33,56 @@ def register_bronze():
 
 
 def build_silver():
-    _sh("dbt", "run", "--select", "silver_trips", cwd=ROOT / "dbt" / "masar")
+    # +silver_trips also builds the staging views, so a clean metastore works
+    _sh(DBT, "build", "--select", "+silver_trips", cwd=ROOT / "dbt" / "masar")
+
+
+def delta_controls():
+    ensure_constraints()
+
 
 def quality_check():
     results = validate(load("silver"))
     for name, r in results.items():
         print(f"  {name:18} passed={r['passed']!s:5} bad_rows={r['bad_rows']}")
-    broken = [n for n in INTEGRITY if not results[n]["passed"]]
-    if broken:
-        raise RuntimeError(f"FAIL-FAST: integrity checks failed {broken}")
     failed = [n for n, r in results.items() if not r["passed"]]
     if failed:
         raise RuntimeError(f"quality checks failed: {failed}")
 
-TASKS = [  # (name, function, depends_on)
-    ("land_bronze",        land_bronze,              []),
-    ("register_bronze",    register_bronze,          ["land_bronze"]),
-    ("build_silver",       build_silver,             ["register_bronze"]),
-    ("quality_check",      quality_check,            ["build_silver"]),
-    ("gold_zone_demand",   build_zone_hourly_demand, ["quality_check"]),
-    ("gold_trip_features", build_trip_features,      ["quality_check"]),
-    ("optimize_vacuum",    optimize_and_vacuum,      ["gold_zone_demand", "gold_trip_features"]),
+
+def layer_counts():
+    s = get_spark("counts")
+    for name, path in [("bronze/trips", f"{BRONZE}/trips"), ("bronze/drivers", f"{BRONZE}/drivers"),
+                       ("bronze/gps_pings", f"{BRONZE}/gps_pings"), ("silver/trips", SILVER),
+                       ("gold/zone_hourly_demand", f"{GOLD}/zone_hourly_demand"),
+                       ("gold/bi_trips_safe", f"{GOLD}/bi_trips_safe")]:
+        print(f"  {name:26} {s.read.format('delta').load(path).count():>9,}")
+
+
+TASKS = [
+    ("land_bronze", land_bronze), ("register_bronze", register_bronze),
+    ("build_silver", build_silver), ("delta_controls", delta_controls),
+    ("quality_check", quality_check), ("gold_zone_demand", build_zone_hourly_demand),
+    ("consumer_bi_safe", build_bi_safe_view), ("layer_counts", layer_counts),
 ]
 
-def run(retries: int = 2) -> None:
-    done = set()
-    for name, fn, deps in TASKS:
-        assert set(deps) <= done, f"{name} would run before {deps}"
+
+def run(retries=2):
+    for name, fn in TASKS:
         for attempt in range(retries + 1):
             try:
                 if os.environ.get("MASAR_FAIL_TASK") == name:
                     raise RuntimeError("injected failure")
                 fn()
                 print(f"[{name}] OK")
-                done.add(name)
                 break
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 print(f"[{name}] attempt {attempt + 1} failed: {e}")
                 if attempt == retries:
                     print("PIPELINE HALTED")
                     sys.exit(1)
                 time.sleep(2)
+
 
 if __name__ == "__main__":
     run()
